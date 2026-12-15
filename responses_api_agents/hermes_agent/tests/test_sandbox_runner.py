@@ -391,7 +391,10 @@ def test_sandbox_rejection_preserves_runtime_token_totals(
 
 
 @pytest.mark.parametrize("marker", ["present", "absent", "omitted"])
-def test_interruption_uses_supplied_stop_request_path(tmp_path, monkeypatch, restore_process_globals, marker):
+@pytest.mark.parametrize("delegation_path", ["tools.delegate_tool_config", "agent.subagents.config"])
+def test_interruption_uses_supplied_stop_request_path(
+    tmp_path, monkeypatch, restore_process_globals, marker, delegation_path
+):
     from responses_api_agents.hermes_agent import sandbox_runner
 
     class Agent:
@@ -415,10 +418,10 @@ def test_interruption_uses_supplied_stop_request_path(tmp_path, monkeypatch, res
     dependency = ModuleType("run_agent")
     dependency.AIAgent = Agent
     monkeypatch.setitem(sys.modules, "run_agent", dependency)
-    delegation = ModuleType("tools.delegate_tool_config")
+    delegation = ModuleType(delegation_path)
     delegation.gateway_delegation_inline_scope = lambda inline: nullcontext()
     monkeypatch.setitem(sys.modules, "tools", ModuleType("tools"))
-    monkeypatch.setitem(sys.modules, "tools.delegate_tool_config", delegation)
+    monkeypatch.setitem(sys.modules, delegation_path, delegation)
     monkeypatch.setitem(sys.modules, "hermes_yaml", yaml)
     monkeypatch.setattr(model_kwargs, "configure_model_calls", lambda *_args, **_kwargs: None)
     instrument = sandbox_observer.SandboxHermesObserver.instrument

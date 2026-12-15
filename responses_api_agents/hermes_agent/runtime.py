@@ -121,10 +121,14 @@ def _host_python() -> Path:
 def builtin_toolsets() -> frozenset[str]:
     """Read the built-in toolset names from the pinned source, so the Agent Server can detect conflicting MCP grants.
 
-    This parses ``toolsets.py`` instead of importing it, so a session that runs Hermes only in its sandbox does not
+    This parses the toolset definitions instead of importing it, so a session that runs Hermes only in its sandbox does not
     install Hermes on the Agent Server host.
     """
-    tree = ast.parse((source_checkout() / "toolsets.py").read_text())
+    source = source_checkout()
+    # Hermes 1.0 moved the table. The old entry point now forwards imports.
+    moved = source / "tools/toolsets.py"
+    table = moved if moved.is_file() else source / "toolsets.py"
+    tree = ast.parse(table.read_text())
     for node in tree.body:
         if (
             isinstance(node, ast.Assign)
@@ -133,7 +137,7 @@ def builtin_toolsets() -> frozenset[str]:
             and all(isinstance(key, ast.Constant) and isinstance(key.value, str) for key in node.value.keys)
         ):
             return frozenset(key.value for key in node.value.keys)
-    raise RuntimeError(f"Could not read the TOOLSETS literal from Hermes {HERMES_COMMIT} toolsets.py")
+    raise RuntimeError(f"Could not read the TOOLSETS literal from Hermes {HERMES_COMMIT} {table.relative_to(source)}")
 
 
 def stage_source(source: Path, site_packages: Path) -> None:

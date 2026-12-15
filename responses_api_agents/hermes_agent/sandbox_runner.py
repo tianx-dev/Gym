@@ -98,7 +98,13 @@ def _run(payload: dict[str, Any], session_dir: Path, *, output_path: Path | None
         from model_kwargs import configure_model_calls, retained_terminal_response_id
         from sandbox_observer import SESSION_TOKEN_COUNTERS, SandboxHermesObserver
     from run_agent import AIAgent
-    from tools.delegate_tool_config import gateway_delegation_inline_scope
+
+    try:
+        from agent.subagents.config import gateway_delegation_inline_scope
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"agent", "agent.subagents", "agent.subagents.config"}:
+            raise
+        from tools.delegate_tool_config import gateway_delegation_inline_scope
 
     if payload["mcp_servers"]:
         _connect_mcp_servers(payload["required_mcp_servers"])

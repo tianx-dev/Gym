@@ -79,7 +79,7 @@ def test_inline_tokens_survive_before_and_after_a_repaired_tool_turn(monkeypatch
         "model": {"responses_api_models": {"vllm_model": {"return_token_id_information": True}}}
     }
     replies = []
-    for index, name in enumerate(("terminal", "termnal", "terminal", None), start=1):
+    for index, name in enumerate(("terminal", "TERMINAL", "terminal", None), start=1):
         message = {
             "content": "done" if name is None else None,
             "prompt_token_ids": [10] + list(range(1, index)),
@@ -118,7 +118,7 @@ def test_inline_tokens_survive_before_and_after_a_repaired_tool_turn(monkeypatch
 
 
 @pytest.mark.parametrize("emitted_name", ["termnal", "TERMINAL"])
-def test_repaired_tool_matches_pinned_history_without_misattributed_tokens(tmp_path, emitted_name):
+def test_tool_name_matches_pinned_history_without_misattributed_tokens(tmp_path, emitted_name):
     marker = tmp_path / "executed.txt"
     arguments = json.dumps({"command": f"printf repaired > {shlex.quote(str(marker))}"})
     call = {"id": "call-repair", "type": "function", "function": {"name": emitted_name, "arguments": arguments}}
@@ -138,23 +138,42 @@ def test_repaired_tool_matches_pinned_history_without_misattributed_tokens(tmp_p
     for run in (_run_vanilla, _run):
         with _ModelServer([first, final]) as model:
             output = run(_payload(model.base_url, max_turns=3), tmp_path)
-        assert marker.read_text() == "repaired"
-        marker.unlink()
         assert output["result"]["completed"]
         assert len(model.requests) == 2
         histories.append([request["messages"] for request in model.requests])
+        # Hermes always normalizes case. Only some releases correct misspellings.
+        # The worker without Gym hooks defines the expected tool behavior.
+        if run is _run_vanilla:
+            rejected = emitted_name == "termnal" and not marker.exists()
+        if rejected:
+            assert not marker.exists()
+            assert histories[-1][1][-1]["content"].startswith("Tool 'termnal' does not exist.")
+        else:
+            assert marker.read_text() == "repaired"
+            marker.unlink()
+    expected_name = emitted_name if rejected else "terminal"
+    if rejected:
+        # An unchanged call retains the sampled tokens even when the tool is unknown.
+        original = next(row for row in histories[0][1] if row.get("tool_calls"))
+        original.update(prompt_token_ids=[11, 12], generation_token_ids=[13], generation_log_probs=[-0.25])
     assert histories[0] == histories[1]
     assistant = next(row for row in histories[1][1] if row.get("tool_calls"))
-    assert assistant["tool_calls"][0]["function"]["name"] == "terminal"
+    assert assistant["tool_calls"][0]["function"]["name"] == expected_name
     assert assistant["tool_calls"][0]["id"] == call["id"]
     assert [row["tool_call_id"] for row in histories[1][1] if row.get("role") == "tool"] == [call["id"]]
     saved = next(message for message in output["result"]["messages"] if message.get("tool_calls"))
-    assert saved["tool_calls"][0]["function"]["name"] == "terminal"
-    assert not any(key in saved for key in ("prompt_token_ids", "generation_token_ids", "generation_log_probs"))
+    assert saved["tool_calls"][0]["function"]["name"] == expected_name
+    if rejected:
+        assert saved["prompt_token_ids"] == [11, 12]
+        assert saved["generation_token_ids"] == [13]
+        assert saved["generation_log_probs"] == [-0.25]
+    else:
+        assert not any(key in saved for key in ("prompt_token_ids", "generation_token_ids", "generation_log_probs"))
     response = _export_response(output["result"])
     calls = [item for item in response.output if item.type == "function_call"]
-    assert [item.name for item in calls] == ["terminal"]
-    assert all(not item.generation_token_ids for item in response.output if item.type == "message")
+    assert [(item.name, item.call_id) for item in calls] == [(expected_name, call["id"])]
+    turns = [item for item in response.output if item.type == "message"]
+    assert [item.generation_token_ids for item in turns] == ([[13], []] if rejected else [[], []])
 
 
 @pytest.mark.parametrize(
@@ -165,8 +184,8 @@ def test_repaired_tool_matches_pinned_history_without_misattributed_tokens(tmp_p
         (("chatcmpl-tool-a", "chatcmpl-tool-b"), "terminal", True, "[memory]"),
         (("chatcmpl-tool-a", "chatcmpl-tool-b"), "terminal", True, "  Calling tools.  "),
         (("chatcmpl-tool-a", "chatcmpl-tool-b"), "terminal", True, "Calling tools."),
-        (("chatcmpl-tool-a", "chatcmpl-tool-b"), "termnal", True, None),
-        (("same", "same"), "termnal", True, None),
+        (("chatcmpl-tool-a", "chatcmpl-tool-b"), "TERMINAL", True, None),
+        (("same", "same"), "TERMINAL", True, None),
     ],
 )
 def test_repaired_parallel_calls_keep_upstream_aliases_and_duplicate_id_repair(
@@ -223,7 +242,7 @@ def test_delegated_tool_repair_keeps_child_history_and_observations_scoped(tmp_p
     repaired = {
         "id": "call-child",
         "type": "function",
-        "function": {"name": "termnal", "arguments": json.dumps({"command": "printf child"})},
+        "function": {"name": "TERMINAL", "arguments": json.dumps({"command": "printf child"})},
     }
     answers = [
         _completion({"content": None, "tool_calls": [delegate]}) | {"id": "parent-start"},
